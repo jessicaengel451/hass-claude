@@ -60,7 +60,7 @@ RUN case "${BUILD_ARCH}" in \
 RUN NPM_CONFIG_PREFIX=/opt/npm-global npm install -g @anthropic-ai/claude-code
 
 # Install hass-mcp for Home Assistant integration
-RUN pip3 install --no-cache-dir --break-system-packages hass-mcp
+RUN pip3 install --no-cache-dir --break-system-packages hass-mcp websockets
 
 # Install mbpoll (Modbus command line tool) from source.
 # Pinned to v1.5.4 — building from a moving `main` is a supply-chain risk.
@@ -120,6 +120,13 @@ COPY rootfs/usr/local/bin/ha-privileged-guard.sh /usr/local/bin/ha-privileged-gu
 COPY rootfs/usr/local/bin/ha-guard-configure.sh /usr/local/bin/ha-guard-configure.sh
 COPY rootfs/usr/local/bin/claude-login-notify /usr/local/bin/claude-login-notify
 RUN chmod +x /usr/local/bin/ha-privileged-guard.sh /usr/local/bin/ha-guard-configure.sh /usr/local/bin/claude-login-notify
+# The same hook, registered in Claude Code's managed settings: `disableAllHooks`
+# in a user, project or local settings file turns off every hook except a
+# managed one. The app cannot write under /etc (AppArmor: /etc/** is r), and the
+# file is not in the persistent config folder, so it always matches the
+# installed version. guard_privileged_actions still switches the guard off,
+# through ha-guard.json.
+COPY rootfs/etc/claude-code/managed-settings.json /etc/claude-code/managed-settings.json
 
 # Ensure .bashrc is sourced for login shells too
 RUN echo 'source ~/.bashrc' > /root/.profile
@@ -141,6 +148,11 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=120s --retries=5 \
 
 # Startup script that reads config and persists Claude auth
 # Use /homeassistant/.claudecode which is always persistent
+#
+# Permission mode: without permissions.defaultMode, Claude Code 2.1.283 and newer
+# start in auto mode, which edits files without asking. The script fills in
+# `default` (ask first) when nothing is set. A mode picked with /config is always
+# saved explicitly, so it is never overridden.
 ENTRYPOINT []
 CMD ["/bin/bash", "-c", "\
   export HA_TOKEN=\"$SUPERVISOR_TOKEN\" && \
@@ -322,7 +334,7 @@ CMD ["/bin/bash", "-c", "\
       if jq -e '.permissions.defaultMode == \"bypassPermissions\"' \"$SETTINGS_FILE\" >/dev/null 2>&1; then \
         SAVED_MODE=''; \
         if [ -f \"$SIDECAR\" ]; then SAVED_MODE=$(cat \"$SIDECAR\" 2>/dev/null || echo ''); fi; \
-        case \"$SAVED_MODE\" in default|acceptEdits|plan) ;; *) SAVED_MODE='';; esac; \
+        case \"$SAVED_MODE\" in default|manual|acceptEdits|plan|dontAsk|auto) ;; *) SAVED_MODE='';; esac; \
         if [ -n \"$SAVED_MODE\" ] && jq --arg m \"$SAVED_MODE\" '.permissions.defaultMode = $m' \"$SETTINGS_FILE\" > /tmp/settings.unattended 2>/dev/null && jq -e . /tmp/settings.unattended >/dev/null 2>&1; then \
           mv /tmp/settings.unattended \"$SETTINGS_FILE\" && rm -f \"$SIDECAR\" && \
           echo \"[ERROR] Removed the permissions.defaultMode: bypassPermissions an earlier boot wrote and restored your previous permissions.defaultMode: $SAVED_MODE, so the session can still launch\"; \
@@ -348,7 +360,7 @@ CMD ["/bin/bash", "-c", "\
   elif jq -e '.permissions.defaultMode == \"bypassPermissions\"' \"$SETTINGS_FILE\" >/dev/null 2>&1; then \
     SAVED_MODE=''; \
     if [ -f \"$SIDECAR\" ]; then SAVED_MODE=$(cat \"$SIDECAR\" 2>/dev/null || echo ''); fi; \
-    case \"$SAVED_MODE\" in default|acceptEdits|plan) ;; *) SAVED_MODE='';; esac; \
+    case \"$SAVED_MODE\" in default|manual|acceptEdits|plan|dontAsk|auto) ;; *) SAVED_MODE='';; esac; \
     if [ -n \"$SAVED_MODE\" ] && jq --arg m \"$SAVED_MODE\" '.permissions.defaultMode = $m' \"$SETTINGS_FILE\" > /tmp/settings.unattended 2>/dev/null && jq -e . /tmp/settings.unattended >/dev/null 2>&1; then \
       mv /tmp/settings.unattended \"$SETTINGS_FILE\" && \
       echo \"[INFO] Unattended mode off: restored your previous permissions.defaultMode: $SAVED_MODE\"; \
@@ -361,6 +373,15 @@ CMD ["/bin/bash", "-c", "\
     rm -f \"$SIDECAR\"; \
   else \
     rm -f \"$SIDECAR\"; \
+  fi && \
+  if jq -e '(.permissions.defaultMode // .defaultMode) == null' \"$SETTINGS_FILE\" >/dev/null 2>&1; then \
+    if jq '.permissions = (.permissions // {}) | .permissions.defaultMode = \"default\"' \"$SETTINGS_FILE\" > /tmp/settings.mode 2>/dev/null && jq -e . /tmp/settings.mode >/dev/null 2>&1; then \
+      mv /tmp/settings.mode \"$SETTINGS_FILE\" && \
+      echo '[INFO] No permission mode was set, so Claude will ask before it edits files or runs commands (permissions.defaultMode: default). Change it in Claude Code with /config'; \
+    else \
+      rm -f /tmp/settings.mode; \
+      echo '[WARN] Failed to set permissions.defaultMode. Claude Code may start in auto mode, which edits files without asking'; \
+    fi; \
   fi && \
   if [ \"$AUTO_UPDATE\" = \"true\" ]; then \
     UPDATE_LOG=/tmp/claude-update.log; \
@@ -381,7 +402,7 @@ CMD ["/bin/bash", "-c", "\
   else \
     COLORS='background=#eff1f5,foreground=#4c4f69,cursor=#dc8a78'; \
   fi && \
-  if true; then \
+  if [ \"$REMOTE_CONTROL\" = \"true\" ] || [ -n \"$LOGIN_NOTIFY\" ]; then \
     ( for i in 1 2 3 4 5 6; do \
         NAMES=$(timeout 20 claude-login-notify --list 2>/dev/null | sed -n 's/^  //p' | tr '\n' ',' | sed 's/,$//'); \
         [ -n \"$NAMES\" ] && break; sleep 10; \
@@ -398,10 +419,14 @@ CMD ["/bin/bash", "-c", "\
     ( claude-login-notify --if-signed-out --notify \"$LOGIN_NOTIFY\" || echo '[WARN] claude-login-notify did not finish a sign-in' ) & \
   fi && \
   if [ \"$REMOTE_CONTROL\" = \"true\" ]; then \
-    echo '[INFO] remote_control enabled - starting claude remote-control in tmux session remote-control'; \
-    tmux has-session -t remote-control 2>/dev/null || \
-      tmux new-session -d -s remote-control -c \"$WORK_DIR\" \
-        'while true; do claude remote-control; echo \"[remote-control] exited, retrying in 30s\"; sleep 30; done'; \
+    if [ \"$UNATTENDED_MODE\" = \"true\" ]; then \
+      echo '[ERROR] remote_control was not started because unattended_mode is on: chats from the Claude app would run with no permission prompts. Turn one of the two off and restart the app.'; \
+    else \
+      echo '[INFO] remote_control enabled - starting claude remote-control in tmux session remote-control'; \
+      tmux has-session -t remote-control 2>/dev/null || \
+        tmux new-session -d -s remote-control -c \"$WORK_DIR\" \
+          'while true; do claude remote-control; echo \"[remote-control] exited, retrying in 30s\"; sleep 30; done'; \
+    fi; \
   fi && \
   if [ \"$SESSION_PERSIST\" = \"true\" ]; then \
     if [ \"$AUTO_CONTINUE\" = \"true\" ]; then \

@@ -26,13 +26,13 @@ Three things to know before you start:
 
 ## Install
 
-1. In Home Assistant, go to **Settings → Apps → App Store**.
+1. In Home Assistant, go to **Settings → Apps** and click **Install app**.
 2. Open the three-dot menu (top right) → **Repositories**, and add:
    `https://github.com/sproft/hass-claude`
 3. Find **Claude Code** in the store and click **Install**.
 4. Click **Start**.
 
-The first start takes a minute or two while the app sets itself up. Once it is running, a **Claude Code** entry with a brain icon appears in your sidebar. The **Open Web UI** button on the app page goes to the same place.
+The first start takes a minute or two while the app sets itself up. Once it is running, click **Open Web UI** on the app page. If you want a **Claude Code** entry with a brain icon in your sidebar, turn on **Show in sidebar** on the same page.
 
 What opens is a **terminal**, not a chat box. That is expected.
 
@@ -48,14 +48,19 @@ In the terminal, type this and press Enter:
 c
 ```
 
-**The first time, Claude asks you a few setup questions** before anything else. They are text menus, so the mouse will not work: move with the **up and down arrow keys** and press **Enter** to choose. It asks you to pick a colour theme, to confirm you trust the files in this folder (yes, it is your own configuration), and how you want to sign in. Choose the Claude account option if you have a Pro or Max subscription, or the API option if you are using credits.
+**The first time, Claude asks you a few setup questions** before anything else. They are text menus, so the mouse will not work: move with the **up and down arrow keys** and press **Enter** to choose. First you pick a colour theme, then how you want to sign in. Choose the Claude account option if you have a Pro or Max subscription, or the Anthropic Console option if you are using API credits.
 
-Then it prints a long login URL. This is the step people most often get stuck on, so:
+Then it shows a login link. This is the step people most often get stuck on, so:
 
-1. **Zoom your browser out** (`Ctrl` and `-`) until the whole URL sits on one line. If it is wrapped across lines you will copy a broken link.
-2. **Click the link.** It opens in a new tab.
-3. Sign in and **copy the code** it gives you.
-4. Click back on the terminal and **paste it**. Normal `Ctrl+V` works by default.
+1. **Click the link.** Your browser asks whether you want to navigate to it and warns that it could be dangerous. That warning is normal here. Check that the address starts with `https://claude.ai/`, or with `https://platform.claude.com/` if you use API credits, and click **OK**. The login page opens in a new tab.
+2. Sign in and **copy the code** it gives you.
+3. Click back on the terminal, **paste the code** with `Ctrl+V` and press Enter.
+
+**Ignore the "c to copy" hint on that screen.** Claude says "Copied!" when you press it, but the link never reaches your browser. If you want to copy the link, hold the left mouse button and drag over it. That copies it right away, so you do not need `Ctrl+C`.
+
+**After you sign in, Claude asks whether you trust this folder.** It is your own configuration, so choose "Yes, I trust this folder". "No, exit" is already selected, so move down with the arrow key first.
+
+**If it also offers to make auto mode your default, choose "No, keep manual mode" for now**, so that it asks before it changes anything. Yes is already selected, so move down first here, too. [Working safely](#working-safely) explains the difference.
 
 Your credentials are saved, so this is a one-time step. They live inside your configuration folder, which means **they are included in your Home Assistant backups**. Treat a backup as containing your Claude login.
 
@@ -108,6 +113,8 @@ Claude is genuinely useful on a live system, which is exactly why a few habits a
 
 **Read what it proposes before approving.** Claude explains its changes. Skim them. It is right most of the time, not all of the time.
 
+**Keep Claude asking until you trust it.** The app starts Claude in manual mode, where it asks before it changes a file or runs a command that could change something. Claude Code also has an auto mode, which edits files and runs most commands without asking, and stops only what its own safety check finds risky. To switch, type `/config` and change **Default permission mode**. The app keeps whatever you choose.
+
 **Check your config before restarting.** Ask Claude to run a config check, or use Developer Tools → YAML → Check configuration. A restart with broken YAML is how Home Assistant fails to come back.
 
 **Prefer a reload over a restart.** Reloading automations or scripts is instant and safe. A full restart costs a minute of downtime.
@@ -131,6 +138,8 @@ Some actions can take Home Assistant offline or need physical access to recover,
 The reason is that an assistant can start a multi-step change and lose its place partway through. Stopping Home Assistant with the watchdog disabled leaves it down with nothing to bring it back. The guard makes that combination impossible rather than relying on Claude to remember.
 
 It is a guardrail against mistakes, not a security sandbox. See [Settings](#settings) to adjust it, and issue [#29](https://github.com/sproft/hass-claude/issues/29) for the full design.
+
+Claude Code's own `disableAllHooks` setting does not turn it off, because the app registers the guard in Claude Code's managed settings. That is why `/status` lists `Enterprise managed settings (file)`: the file ships with this app, and no organization is managing your install.
 
 **When you actually want a blocked action to happen**, do it yourself in the Home Assistant UI, or turn the guard off with `guard_privileged_actions: false`. Adding one of the blocked actions to `confirm_actions` does not downgrade it, because the block list is built into the app and is checked first. See [Settings](#settings).
 
@@ -184,7 +193,7 @@ Change these on the app's **Configuration** tab.
 |---|---|---|
 | `session_persistence` | `false` | Keep your session alive across browser refreshes and disconnects |
 | `auto_continue` | `false` | Jump straight back into your last conversation on start. Needs `session_persistence: true` |
-| `remote_control` | `false` | Run `claude remote-control` in the background on every start, so you can start and use several chats from the Claude mobile app or claude.ai/code. See below |
+| `remote_control` | `false` | Run `claude remote-control` in the background on every start, so you can start and use several chats from the Claude mobile app or claude.ai/code. Does not start while `unattended_mode` is on. See below |
 | `login_notify_service` | _(empty)_ | One or more mobile app notify services, separated by commas, such as `mobile_app_my_phone`. If Claude is signed out on start, the sign-in link and a code box arrive as notifications on those devices. See below |
 | `terminal_theme` | `dark` | Terminal colours, `dark` or `light` |
 | `terminal_font_size` | `14` | Terminal font size in pixels, 10 to 24 |
@@ -205,11 +214,11 @@ There is one more option, `working_directory`, which sets the folder the termina
 
 `unattended_mode` is for letting a long job run with nobody watching the terminal. You still start the job yourself, in the terminal this app provides: the app has no scheduler or non-interactive entry point of its own, so "unattended" means you type the task and walk away, not that Home Assistant can start Claude for you. Turning the option on sets `permissions.defaultMode: bypassPermissions` and exports `IS_SANDBOX=1`, which together let Claude Code run without per-tool permission prompts while this app is root inside its container.
 
-Be clear about what that removes. The permission prompts are the layer that asks before every file write, shell command, web fetch and MCP service call. With them gone, the only boundary left is the privileged-action guard, and the guard covers Home Assistant lifecycle actions (the block and confirm lists above) plus its own configuration files, nothing more. Everything else runs unprompted: editing or deleting files anywhere this app can write (`/homeassistant`, `/share`, `/media`, `/config`), installing packages, fetching URLs, and every MCP service call that is not on a guard list. Leave `guard_privileged_actions` on (the app logs a warning if you turn both loose at once), and remember that any HA user who can open this app's panel can type into the same session, so treat panel access accordingly.
+Be clear about what that removes. The permission prompts are the layer that asks before every file write, shell command, web fetch and MCP service call. With them gone, the only boundary left is the privileged-action guard, and the guard covers Home Assistant lifecycle actions (the block and confirm lists above) plus its own files and Claude Code's settings files, nothing more. Everything else runs unprompted: editing or deleting files anywhere this app can write (`/homeassistant`, `/share`, `/media`, `/config`), installing packages, fetching URLs, and every MCP service call that is not on a guard list. Leave `guard_privileged_actions` on (the app logs a warning if you turn both loose at once), and remember that any HA user who can open this app's panel can type into the same session, so treat panel access accordingly.
 
-While `unattended_mode` is on, guard actions on the confirm list are refused instead of prompted, with an explanation Claude can relay, because nobody is present to answer. A refusal is fast and visible; a prompt with no one at the keyboard would hang an interactive run, and fail a `claude -p` one. Deny-tier actions are unchanged. Turn the option off and the confirm tier goes back to prompting on the next start.
+While `unattended_mode` is on, guard actions on the confirm list are refused instead of prompted, with an explanation Claude can relay, because nobody is present to answer. A refusal is fast and visible; a prompt with no one at the keyboard would hang an interactive run, and fail a `claude -p` one. Edits to Claude Code's settings files, yours or a project's, follow the same rule. Deny-tier actions are unchanged. Turn the option off and the confirm tier goes back to prompting on the next start.
 
-Two more mechanical notes. If you had set a custom `permissions.defaultMode` yourself (for example `acceptEdits`), turning `unattended_mode` on replaces it with a logged warning, and turning it off restores your previous value; with no previous value the key is simply removed, including one you (or an older version of this app) had set by hand, so re-enable `unattended_mode` if that is how you got it there. And if a future Claude Code release stops honouring `IS_SANDBOX`, the boot detects that, leaves the normal prompting mode in place and says so loudly in the log, instead of writing a setting that would make the CLI refuse to launch as root on every restart.
+Two more mechanical notes. If you had picked a permission mode yourself (for example `acceptEdits`), turning `unattended_mode` on replaces it with a logged warning, and turning it off restores it. With nothing to restore, Claude goes back to asking first. That also replaces a `bypassPermissions` you (or an older version of this app) had set by hand, so re-enable `unattended_mode` if that is how you got it there. And if a future Claude Code release stops honouring `IS_SANDBOX`, the boot detects that, leaves the normal prompting mode in place and says so loudly in the log, instead of writing a setting that would make the CLI refuse to launch as root on every restart.
 
 ---
 
@@ -217,17 +226,21 @@ Two more mechanical notes. If you had set a custom `permissions.defaultMode` you
 
 Set `remote_control: true` and restart the app. The app then runs `claude remote-control` in a background tmux session called `remote-control`, every time it starts. Open the Claude mobile app or claude.ai/code, find the session for this app and start as many new chats as you like. Each runs here, in your working directory, with the same settings and safety guard as the terminal. Nothing needs to be typed in the terminal.
 
+**This opens the app to your Claude account.** With `remote_control` on, anyone who can use your Claude account can run Claude inside this app, with the same access to your Home Assistant configuration as the terminal. Treat access to your Claude account like access to your Home Assistant admin account.
+
+`remote_control` does not start while `unattended_mode` is on, because chats from the Claude app would then run with no permission prompts. The app's **Log** tab shows an error saying so; turn one of the two off and restart the app.
+
 You must be signed in with a Claude subscription. Until you are, the command exits straight away and the app retries every 30 seconds, so it connects by itself once you have signed in. To check on it, open the terminal and run `tmux attach -t remote-control` (detach again with `Ctrl-b d`). Turn `auto_continue` off if you want a plain shell in the terminal rather than a Claude conversation.
 
 ### Signing in from your phone
 
-Copying the sign-in link out of the terminal is awkward on a phone, and the Home Assistant app's web view often will not let you select it. Set `login_notify_service` to your phone's notify service without the `notify.` prefix, for example `mobile_app_my_phone`. To see the exact names, start the app and open its **Log** tab: it lists the mobile app notify services Home Assistant has, and says so again whenever the option is empty. You can also run `claude-login-notify --list` in the terminal. To notify several devices, separate the names with commas (`mobile_app_my_phone,mobile_app_my_tablet`); each gets the notifications, and a code submitted from any of them is used. Then, whenever Claude is signed out as the app starts:
+Copying the sign-in link out of the terminal is awkward on a phone, and the Home Assistant app's web view often will not let you select it. Set `login_notify_service` to your phone's notify service without the `notify.` prefix, for example `mobile_app_my_phone`. To see the exact names, run `claude-login-notify --list` in the terminal. Once `remote_control` is on or this option is set, the app's **Log** tab also lists them on every start. To notify several devices, separate the names with commas (`mobile_app_my_phone,mobile_app_my_tablet`); each gets the notifications, and a code submitted from any of them is used. Then, whenever Claude is signed out as the app starts:
 
 1. A notification titled **Sign in to Claude** arrives. Tap it to open the sign-in page in your phone's browser, approve, and copy the code.
 2. A second notification, **Enter your Claude code**, stays on your screen. Long-press (or pull down) the notification, paste the code into the box and tap **Submit**.
 3. A last notification says whether the sign-in worked.
 
-You can also run it by hand at any time with `claude-login-notify` in the terminal. It only listens for the code while a sign-in is running, never stores or logs the code, and works on the iOS companion app (the text box is an actionable notification, so the Android app may behave differently).
+You can also run it by hand at any time with `claude-login-notify` in the terminal. It only listens for the code while a sign-in is running and never stores or logs the code itself (Home Assistant's recorder may still keep the notification event, like any other event). Only one sign-in runs at a time, and if the connection to Home Assistant drops during a sign-in you get a failure notification straight away. It works on the iOS companion app (the text box is an actionable notification, so the Android app may behave differently).
 
 ## Keeping your session alive
 
@@ -290,13 +303,13 @@ On machines with little RAM, leave `auto_update_claude` off and update by hand n
 
 ## Troubleshooting
 
-### I cannot paste the login code, or I get a "400" error
+### I cannot open the login link or paste the code, or I get a "400" error
 
-The code is long and easy to break.
-
-- The URL wrapped across lines and you copied part of it. Zoom out (`Ctrl` and `-`) until it fits on one line, then click it.
-- The code expired. Run `c` again for a fresh one.
-- If you turned on `session_persistence`, tmux intercepts pasting. Use `Shift+Insert` or middle-click, not `Ctrl+V`.
+- **No page opens when you click the link.** Your browser may have blocked the new tab. Allow pop-ups for Home Assistant, or drag over the link with the mouse to copy it and paste it into a new tab yourself.
+- **The login page shows an error.** Part of the link may be missing, because it runs over two lines in a narrow window. Zoom out (`Ctrl` and `-`) until it fits on one line, then click or copy it again.
+- **Claude says "Copied!", but you paste something else.** The "c to copy" shortcut does not work in this terminal. Copy the link with the mouse.
+- **The code is refused.** Make sure you copied all of it. It also expires, so run `c` again for a fresh one.
+- **You turned on `session_persistence`.** Then tmux intercepts copying and pasting. Hold `Ctrl+Shift` while you drag over the link, and paste with `Shift+Insert` or a middle-click, not `Ctrl+V`.
 
 ### The app is killed while starting, or `claude` prints only "Killed"
 
@@ -339,6 +352,10 @@ By design. Do it yourself in the Home Assistant UI, or set `guard_privileged_act
 Moving one of the six built-in blocks into `confirm_actions` will **not** turn it into a prompt. The built-in list is checked first and wins, so the action stays refused. Downgrading only works for actions you added to `disallow_actions` yourself.
 
 Also note that if you run Claude in one-off mode (`claude "..."`) there is nobody to answer a confirmation prompt, so anything on the confirm list fails safe toward not running. With `unattended_mode` on, confirm-tier actions are refused outright with an explanation instead, in every kind of session.
+
+### Every command is refused with "blocking because onFailure is block"
+
+The safety guard could not run, so Claude Code refuses the call instead of letting it through unchecked. If the refusal says that the guard "could not check this call", the guard did run, but a program it needs failed, for example because the system is out of memory. In both cases, restart the app first. If it keeps happening, set `guard_privileged_actions: false` to get going again, and please [open an issue](https://github.com/sproft/hass-claude/issues) with what the app's **Log** tab shows.
 
 ### `claude: command not found`, or a permission error
 
